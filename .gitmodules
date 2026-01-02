@@ -1,0 +1,15 @@
+[submodule "DMTF/libredfish"]
+	path = DMTF/libredfish
+	url = https://github.com/DMTF/libredfish.git
+	branch = master
+[submodule "DMTF/Redfish-Schema-C-Struct-Generator"]
+	path = DMTF/Redfish-Schema-C-Struct-Generator
+	url = https://github.com/DMTF/Redfish-Schema-C-Struct-Generator.git
+	branch = master
+[submodule "DMTF/Redfish-Mockup-Server"]
+	path = DMTF/Redfish-Mockup-Server
+	url = https://github.com/DMTF/Redfish-Mockup-Server.git
+	branch = master
+[submodule "redfishd/mongoose"]
+	path = redfishd/mongoose
+	url = https://github.com/cesanta/mongoose
