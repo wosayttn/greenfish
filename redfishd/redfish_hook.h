@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
-typedef int (*redfish_hook_fn_t)(struct mg_connection *c);
+typedef int (*redfish_hook_fn_t)(struct mg_connection *c, struct mg_http_message *hm);
 
 struct redfish_hook
 {

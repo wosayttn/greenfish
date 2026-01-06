@@ -1,83 +1,191 @@
+#include <signal.h>
+#include <string.h>
+#include <sys/stat.h>
 #include "redfish_hook.h"
 
-static const char *s_root_dir = "./public-rackmount1";
-static const char *s_cert_file = "cert.pem";
-static const char *s_key_file = "key.pem";
+static int s_debug_level = MG_LL_INFO;
+static const char *s_root_dir = "./public-oob";
+static const char *s_listening_addr = "https://0.0.0.0:8001";
 
+// Handle interrupts, like Ctrl-C
+static int s_signo;
+static void signal_handler(int signo)
+{
+  s_signo = signo;
+}
+
+static int http_handle_dynamic(struct mg_connection *c, struct mg_http_message *hm)
+{
+    size_t i;
+    const redfish_hook_t* hooks = redfish_hook_get_entries();
+    size_t count = redfish_hook_get_count();
+
+    /* Process dynamic resources. Call redfish hooks if uri is match. */
+    for (i = 0; i < count; i++)
+    {
+        if (mg_match(hm->uri, mg_str(hooks[i].uri), NULL))
+        {
+            //MG_INFO(("[%s] %s\n", hm->method.buf, hooks[i].uri));
+
+            return hooks[i].handler(c, hm);
+        }
+    }
+
+    /* Not handle */
+    return -1;
+}
+
+
+static int http_handle_static(struct mg_connection *c,
+                              struct mg_http_message *hm)
+{
+    char path[512];
+    struct stat st;
+
+    /* Build base path */
+    snprintf(path, sizeof(path), "%s%.*s",
+             s_root_dir, (int) hm->uri.len, hm->uri.buf);
+
+    size_t len = strlen(path);
+
+    /* Ensure trailing slash */
+    if (len == 0 || path[len - 1] != '/')
+    {
+        strncat(path, "/", sizeof(path) - len - 1);
+    }
+
+    /* Append index.json */
+    strncat(path, "index.json", sizeof(path) - strlen(path) - 1);
+
+    /* Check file exists and is regular file */
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode))
+    {
+        struct mg_http_serve_opts opts = {
+            .root_dir = s_root_dir
+        };
+
+        mg_http_serve_file(c, hm, path, &opts);
+    }
+    else
+    {
+        /* Proper 404 */
+        mg_http_reply(c, 404,
+            "Content-Type: application/json\r\nConnection: close\r\n",
+            "{ \"error\": \"Resource not found\" }");
+    }
+
+    return 0;
+}
 
 static void restful_fn(struct mg_connection *c, int ev, void *ev_data)
 {
-    if (ev == MG_EV_HTTP_MSG)
-    {
-        size_t i;
-        struct mg_http_message *hm = (struct mg_http_message *) ev_data;
-        const redfish_hook_t* hooks = redfish_hook_get_entries();
-        size_t count = redfish_hook_get_count();
 
-        /* Process dynamic resources. Call redfish hooks if uri is match. */
-        for (i = 0; i < count; i++)
+  switch(ev)
+  {
+    case MG_EV_ACCEPT:
+    {
+      if (c->fn_data != NULL)
+          mg_tls_init(c, (struct mg_tls_opts *)c->fn_data);
+    }
+    break;
+
+    case MG_EV_HTTP_MSG:
+    {
+        struct mg_http_message *hm = (struct mg_http_message *) ev_data;
+
+        /* Process dynamic resources. */
+        if ( http_handle_dynamic(c, hm) == 0 )
         {
-            if (mg_match(hm->uri, mg_str(hooks[i].uri), NULL))
-            {
-                hooks[i].handler(c);
-                return;
-            }
+            return;
         }
 
-        /* Process redfish static resources */
-        if (count==i)
+        /* Process static resources. */
+        if ( http_handle_static(c, hm) == 0 )
         {
-            char path[512];
-
-            snprintf(path, sizeof(path), "%s%.*s", s_root_dir, (int) hm->uri.len, hm->uri.buf);
-
-            if (path[strlen(path) - 1] == '/') {
-                strncat(path, "index.json", sizeof(path) - strlen(path) - 1);
-            } else if (access(path, F_OK) == -1) {
-                strncat(path, "/index.json", sizeof(path) - strlen(path) - 1);
-            }
-
-            struct mg_http_serve_opts serve_opts = { .root_dir = s_root_dir };
-            mg_http_serve_file(c, hm, path, &serve_opts);
+            return;
         }
     }
+    break;
+
+    default:
+    break;
+  }
+}
+
+static char *read_file_to_string(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    rewind(fp);
+
+    char *buf = malloc(size + 1);
+    if (!buf)
+    {
+        fclose(fp);
+        return NULL;
+    }
+
+    if (fread(buf, 1, size, fp) != (size_t)size)
+    {
+        fclose(fp);
+        free(buf);
+        return NULL;
+    }
+
+    buf[size] = '\0';
+
+    fclose(fp);
+    return buf;
 }
 
 int main(int argc, char* argv[])
 {
-  struct mg_mgr mgr;
-  struct mg_connection *c;
+    struct mg_mgr mgr;
+    struct mg_connection *c;
 
-  mg_mgr_init(&mgr);
+    signal(SIGINT, signal_handler);
+    signal(SIGTERM, signal_handler);
 
-  if (access(s_cert_file, F_OK) == 0 && access(s_key_file, F_OK) == 0)
-  {
-    struct mg_tls_opts tls_opts = {0};
+    mg_log_set(s_debug_level);
+    mg_mgr_init(&mgr);
 
-    tls_opts.cert = mg_str(s_cert_file);
-    tls_opts.key = mg_str(s_key_file);
+    #if MG_TLS
+      struct mg_tls_opts tls_opts = {0};
 
-    printf("Starting Redfish [HTTPS] on :8001\n");
+      memset(&tls_opts, 0, sizeof(tls_opts));
 
-    c = mg_http_listen(&mgr, "https://0.0.0.0:8001", restful_fn, &tls_opts);
-  }
-  else
-  {
-    printf("Starting Redfish [HTTP] on :8001 (Certificates not found)\n");
+      //tls_opts.ca = mg_str(read_file_to_string("./ca.crt"));
+      tls_opts.cert = mg_str(read_file_to_string("./server.crt"));
+      tls_opts.key = mg_str(read_file_to_string("./server.key"));
 
-    c = mg_http_listen(&mgr, "http://0.0.0.0:8001", restful_fn, NULL);
-  }
+      c = mg_http_listen(&mgr, s_listening_addr, restful_fn, &tls_opts);
+    #else
+      c = mg_http_listen(&mgr, s_listening_addr, restful_fn, NULL);
+    #endif
 
-  if (c == NULL)
-  {
-    fprintf(stderr, "Error: Failed to listen on port 8001\n");
+    if (c == NULL)
+    {
+        MG_ERROR(("Cannot listen on %s. Use http://ADDR:PORT or :PORT",
+                  s_listening_addr));
+        exit(EXIT_FAILURE);
+    }
 
-    return 1;
-  }
+    // Start infinite event loop
+    MG_INFO(("Mongoose version : v%s", MG_VERSION));
+    MG_INFO(("Listening on     : %s", s_listening_addr));
+    MG_INFO(("Web root         : %s", s_root_dir));
 
-  for (;;) mg_mgr_poll(&mgr, 1000);
+    while (s_signo == 0)
+    {
+      mg_mgr_poll(&mgr, 1000);
+    }
 
-  mg_mgr_free(&mgr);
+    mg_mgr_free(&mgr);
 
-  return 0;
+    MG_INFO(("Exiting on signal %d", s_signo));
+
+    return 0;
 }

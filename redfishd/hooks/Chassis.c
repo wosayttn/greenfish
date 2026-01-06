@@ -1,4 +1,4 @@
-#include "redfish_hook.h"   // 你的 hook header
+#include "redfish_hook.h"
 
 // Get simulated CPU temperature
 float get_nuc980_cpu_temp(void) {
@@ -11,7 +11,8 @@ float get_nuc980_board_temp(void) {
 }
 
 // Redfish Thermal Endpoint Handler
-int redfish_thermal_handler(struct mg_connection *c)
+int redfish_thermal_handler(struct mg_connection *c,
+                            struct mg_http_message *hm)
 {
     // Construct root JSON object
     json_t *root = json_object();
