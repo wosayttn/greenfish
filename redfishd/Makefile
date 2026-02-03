@@ -1,7 +1,7 @@
 # Compiler & flags
 CC      := gcc
-CFLAGS  := -Wall -O2 -I./mongoose -I./hooks -I.
-LDFLAGS :=
+CFLAGS  := -g -Wall -O2 -I./mongoose -I./hooks -I.
+LDFLAGS := -g
 LDLIBS  := -ljansson -lpthread
 
 # Target

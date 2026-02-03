@@ -2,19 +2,16 @@
   "@odata.type": "#ServiceRoot.v1_15_0.ServiceRoot",
   "@odata.id": "/redfish/v1",
   "Id": "RootService",
-  "Name": "Root Service",
+  "Name": "Redfish Service Service",
   "RedfishVersion": "1.15.0",
   "UUID": "92384634-2938-2342-8820-489239905423",
-  "Systems": {
-    "@odata.id": "/redfish/v1/Systems"
+  "SessionService": {
+    "@odata.id": "/redfish/v1/SessionService"
+  },
+  "AccountService": {
+    "@odata.id": "/redfish/v1/AccountService"
   },
   "Managers": {
     "@odata.id": "/redfish/v1/Managers"
-  },
-  "Chassis": {
-    "@odata.id": "/redfish/v1/Chassis"
-  },
-  "SessionService": {
-    "@odata.id": "/redfish/v1/SessionService"
   }
 }

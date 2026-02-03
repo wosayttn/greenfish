@@ -1,0 +1,8 @@
+{
+  "@odata.type": "#Manager.v1_13_0.Manager",
+  "@odata.id": "/redfish/v1/Managers/1",
+  "Id": "1",
+  "Name": "NUC980_OOB",
+  "ManagerType": "OOB",
+  "FirmwareVersion": "1.0"
+}

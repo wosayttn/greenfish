@@ -1,12 +1,11 @@
 {
-    "@odata.type": "#ManagerCollection.ManagerCollection",
-    "Name": "Manager Collection",
-    "Members@odata.count": 1,
-    "Members": [
-        {
-            "@odata.id": "/redfish/v1/Managers/BMC"
-        }
-    ],
-    "@odata.id": "/redfish/v1/Managers",
-    "@Redfish.Copyright": "Copyright 2014-2023 DMTF. For the full DMTF copyright policy, see http://www.dmtf.org/about/policies/copyright."
+  "@odata.type": "#ManagerCollection.ManagerCollection",
+  "@odata.id": "/redfish/v1/Managers",
+  "Name": "Managers",
+  "Members@odata.count": 1,
+  "Members": [
+    {
+      "@odata.id": "/redfish/v1/Managers/1"
+    }
+  ]
 }

@@ -1,6 +1,6 @@
 #include "redfish_hook.h"
 
-#define MAX_SESSIONS 2
+#define MAX_SESSIONS 16
 #define TOKEN_LEN    64
 
 typedef struct
@@ -17,8 +17,9 @@ static int session_lookup(const char *token)
     for (int i = 0; i < MAX_SESSIONS; i++)
     {
         if (!g_sessions[i].valid) continue;
-        if (strncmp(g_sessions[i].token, token, TOKEN_LEN) == 0) {
-            MG_INFO(("[FOUND] idx=%d token=%s\n", i, g_sessions[i].token));
+        if (strncmp(g_sessions[i].token, token, TOKEN_LEN) == 0)
+        {
+            //MG_INFO(("[FOUND] idx=%d token=%s\n", i, g_sessions[i].token));
             return i;
         }
     }
@@ -27,7 +28,7 @@ static int session_lookup(const char *token)
 }
 
 
-static void reply_no_valid_session(struct mg_connection *c)
+static void reply_no_valid_session(redfish_hook_context_t *rf_ctx)
 {
     json_t *err = json_object();
 
@@ -40,15 +41,11 @@ static void reply_no_valid_session(struct mg_connection *c)
     char *body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
     json_decref(root);
 
-    mg_http_reply(c, 401,
-        "Content-Type: application/json\r\n"
-        "Connection: close\r\n",
-        "%s", body);
-
-    free(body);
+    rf_ctx->resp_code = 401;
+    rf_ctx->resp_body = body;
 }
 
-static void reply_session_not_found(struct mg_connection *c)
+static void reply_session_not_found(redfish_hook_context_t *rf_ctx)
 {
     json_t *err = json_object();
     json_object_set_new(err, "code", json_string("Base.1.0.ResourceMissingAtURI"));
@@ -60,28 +57,134 @@ static void reply_session_not_found(struct mg_connection *c)
     char *body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
     json_decref(root);
 
-    mg_http_reply(c, 404,
-        "Content-Type: application/json\r\n"
-        "Connection: close\r\n",
-        "%s", body);
-
-    free(body);
+    rf_ctx->resp_code = 404;
+    rf_ctx->resp_body = body;
 }
 
-bool session_auth(struct mg_connection *c, struct mg_http_message *hm)
+static void reply_invalid_json(redfish_hook_context_t *rf_ctx)
 {
-  struct mg_str *hdr = mg_http_get_header(hm, "X-Auth-Token");
-  if (!hdr)
-    goto fail_session_auth;
+    json_t *err = json_object();
+    json_object_set_new(err, "code", json_string("Base.1.0.ResourceMissingAtURI"));
+    json_object_set_new(err, "message", json_string("Invalid JSON body."));
 
-  if (session_lookup(hdr->buf) >= 0)
-      return true;
+    json_t *root = json_object();
+    json_object_set_new(root, "error", err);
+
+    rf_ctx->resp_body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
+    json_decref(root);
+
+    rf_ctx->resp_code = 400;
+}
+
+static void reply_invalid_account(redfish_hook_context_t *rf_ctx)
+{
+    json_t *err = json_object();
+    json_object_set_new(err, "code", json_string("Base.1.0.ResourceMissingAtURI"));
+    json_object_set_new(err, "message", json_string("Authentication failed."));
+
+    json_t *root = json_object();
+    json_object_set_new(root, "error", err);
+
+    rf_ctx->resp_body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
+    json_decref(root);
+
+    rf_ctx->resp_code = 404;
+}
+
+bool session_auth(redfish_hook_context_t *rf_ctx)
+{
+    struct mg_http_message *hm = rf_ctx->hm;
+    struct mg_str *hdr = mg_http_get_header(hm, "X-Auth-Token");
+    if (!hdr && hdr->len > 0)
+        goto fail_session_auth;
+
+    if (session_lookup(hdr->buf) >= 0)
+        return true;
 
 fail_session_auth:
 
-  reply_no_valid_session(c);
+    reply_no_valid_session(rf_ctx);
 
-  return false;
+    return false;
+}
+
+static int decode_basic_auth(struct mg_str auth,
+                             char *user, size_t user_len,
+                             char *pass, size_t pass_len)
+{
+    struct mg_str b64;
+    char decoded[128];
+    int decoded_len;
+    char *colon;
+
+    /* Authorization: Basic xxxx */
+    if (!mg_match(auth, mg_str("Basic *"), &b64))
+    {
+        return -1;   // Not Basic auth
+    }
+
+    /* Base64 decode */
+    decoded_len = mg_base64_decode(b64.buf, b64.len,
+                                   decoded, sizeof(decoded));
+    if (decoded_len <= 0)
+    {
+        return -2;   // Decode failed
+    }
+
+    decoded[decoded_len] = '\0';
+
+    /* Split user:password */
+    colon = strchr((char *)decoded, ':');
+    if (!colon)
+    {
+        return -3;   // Invalid format
+    }
+
+    *colon = '\0';
+
+    strncpy(user, (char *)decoded, user_len);
+    strncpy(pass, colon + 1, pass_len);
+
+    return 0;   // Success
+}
+
+static bool basic_auth(redfish_hook_context_t *rf_ctx)
+{
+    struct mg_http_message *hm = rf_ctx->hm;
+    struct mg_str *p = mg_http_get_header(hm, "Authorization");
+    if (!p)
+        goto fail_basic_auth;
+
+    struct mg_str auth = *p;
+    if (auth.len > 0 && mg_match(auth, mg_str("Basic *"), NULL))
+    {
+        char username[128] = {0};
+        char password[128] = {0};
+
+        if (decode_basic_auth(auth, username, sizeof(username), password, sizeof(password)) == 0)
+        {
+            printf("username:%s\n", username);
+            printf("password:%s\n", password);
+
+            /* Authenticate user */
+            if (strcmp(username, "nuvoton") != 0 ||
+                    strcmp(password, "nuv0t0n") != 0)
+            {
+                reply_invalid_account(rf_ctx);
+                return false;
+            }
+            else
+            {
+                return true;
+            }
+        }
+    }
+
+fail_basic_auth:
+
+    reply_no_valid_session(rf_ctx);
+
+    return false;
 }
 
 static void session_gentoken(char *buf, size_t len)
@@ -95,9 +198,9 @@ static void session_gentoken(char *buf, size_t len)
     buf[len] = '\0';
 }
 
-static void session_create(struct mg_connection *c,
-                           struct mg_http_message *hm)
+static void session_create(redfish_hook_context_t *rf_ctx)
 {
+    struct mg_http_message *hm = rf_ctx->hm;
     char *username, *password;
 
     /* Parse JSON body */
@@ -105,16 +208,15 @@ static void session_create(struct mg_connection *c,
     password = mg_json_get_str(hm->body, "$.Password");
     if ((username == NULL) || (password == NULL))
     {
-        mg_http_reply(c, 400, "", "{ \"error\": \"Invalid JSON body\" }");
+        reply_invalid_json(rf_ctx);
         return;
     }
 
     /* Authenticate user */
     if (strcmp(username, "nuvoton") != 0 ||
-        strcmp(password, "nuv0t0n") != 0)
+            strcmp(password, "nuv0t0n") != 0)
     {
-        mg_http_reply(c, 401, "",
-                    "{ \"error\": \"Authentication failed\" }");
+        reply_invalid_account(rf_ctx);
         return;
     }
 
@@ -142,7 +244,6 @@ static void session_create(struct mg_connection *c,
 
         snprintf(buf, sizeof(buf), "%d", idx);
         json_object_set_new(root, "Id", json_string(buf));
-
         json_object_set_new(root, "Name", json_string("User Session"));
 
         /* Dump JSON to string */
@@ -150,17 +251,16 @@ static void session_create(struct mg_connection *c,
 
         json_decref(root);
 
-        snprintf(buf, sizeof(buf),
-            "Content-Type: application/json\r\n"
-            "X-Auth-Token: %s\r\n"
-            "Location: /redfish/v1/SessionService/Sessions/%d\r\n"
-            "Connection: close\r\n",
-            g_sessions[idx].token, idx);
+        rf_ctx->resp_header = (char *)malloc(512);
+        snprintf(rf_ctx->resp_header, 512,
+                 "Content-Type: application/json\r\n"
+                 "X-Auth-Token: %s\r\n"
+                 "Location: /redfish/v1/SessionService/Sessions/%d\r\n"
+                 "Connection: close\r\n",
+                 g_sessions[idx].token, idx);
 
-        /* HTTP reply */
-        mg_http_reply(c, 201, buf, "%s", body);
-
-        free(body);
+        rf_ctx->resp_code = 201;
+        rf_ctx->resp_body = body;
     }
     else
     {
@@ -175,18 +275,14 @@ static void session_create(struct mg_connection *c,
         char *body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
         json_decref(root);
 
-        mg_http_reply(c, 401,
-            "Content-Type: application/json\r\n"
-            "Connection: close\r\n",
-            "%s", body);
-
-        free(body);
+        rf_ctx->resp_code = 401;
+        rf_ctx->resp_body = body;
     }
 }
 
-static void session_delete(struct mg_connection *c,
-                           struct mg_http_message *hm)
+static void session_delete(redfish_hook_context_t *rf_ctx)
 {
+    struct mg_http_message *hm = rf_ctx->hm;
     struct mg_str cap[1];
 
     if (mg_match(hm->uri, mg_str("/redfish/v1/SessionService/Sessions/*"), cap))
@@ -194,7 +290,7 @@ static void session_delete(struct mg_connection *c,
         int id = atoi(cap[0].buf);
         if (id < 0 || id >= MAX_SESSIONS || !g_sessions[id].valid)
         {
-            reply_session_not_found(c);
+            reply_session_not_found(rf_ctx);
             return;
         }
 
@@ -202,18 +298,16 @@ static void session_delete(struct mg_connection *c,
         g_sessions[id].valid = 0;
         g_sessions[id].token[0] = '\0';
 
-        mg_http_reply(c, 204,
-            "Connection: close\r\n",
-            "");
+        rf_ctx->resp_code = 204;
+        rf_ctx->resp_body = NULL;
     }
     else
     {
-        reply_session_not_found(c);
+        reply_session_not_found(rf_ctx);
     }
 }
 
-static void session_listall(struct mg_connection *c,
-                           struct mg_http_message *hm)
+static void session_listall(redfish_hook_context_t *rf_ctx)
 {
     char buf[256];
     json_t *root = json_object();
@@ -244,77 +338,78 @@ static void session_listall(struct mg_connection *c,
 
     /* Dump & reply */
     char *body = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
-
     json_decref(root);
 
-    mg_http_reply(c, 200,
-        "Content-Type: application/json\r\n"
-        "Connection: close\r\n",
-        "%s", body);
-
-    free(body);
+    rf_ctx->resp_code = 200;
+    rf_ctx->resp_body = body;
 }
 
-static int SessionService_handler(struct mg_connection *c,
-                                   struct mg_http_message *hm)
+static int SessionService_handler(redfish_hook_context_t *rf_ctx)
 {
-    if ( mg_strcasecmp(hm->method, mg_str("GET")) == 0 )
+    switch (rf_ctx->req_method)
     {
-        if (session_auth(c, hm))
+    case evHTTP_GET:
+        if (session_auth(rf_ctx))
         {
             /* List all active sessions. */
-            session_listall(c, hm);
+            session_listall(rf_ctx);
         }
+        break;
+
+    default:
+        rf_ctx->resp_code = 405;
     }
-    else
-        return -1;
 
     return 0;
 }
 
-static int SessionService_Sessions_handler(struct mg_connection *c,
-                                   struct mg_http_message *hm)
+static int SessionService_Sessions_handler(redfish_hook_context_t *rf_ctx)
 {
-    if ( mg_strcasecmp(hm->method, mg_str("GET")) == 0 )
+    switch (rf_ctx->req_method)
     {
-        if (session_auth(c, hm))
+    case evHTTP_GET:
+        if (session_auth(rf_ctx) || basic_auth(rf_ctx))
         {
             /* List all active sessions. */
-            session_listall(c, hm);
+            session_listall(rf_ctx);
         }
-    }
-    else if ( mg_strcasecmp(hm->method, mg_str("POST")) == 0 )
-    {
+        break;
+
+    case evHTTP_POST:
         /* Create a new Redfish session. */
-        session_create(c, hm);
+        session_create(rf_ctx);
+        break;
+
+    default:
+        rf_ctx->resp_code = 405;
     }
-    else
-        return -1;
 
     return 0;
 }
 
-static int SessionService_Sessions_ID_handler(struct mg_connection *c,
-                                   struct mg_http_message *hm)
+static int SessionService_Sessions_ID_handler(redfish_hook_context_t *rf_ctx)
 {
-    if ( mg_strcasecmp(hm->method, mg_str("GET")) == 0 )
+    switch (rf_ctx->req_method)
     {
-        if (session_auth(c, hm))
+    case evHTTP_GET:
+        if (session_auth(rf_ctx))
         {
             /* List all active sessions. */
-            session_listall(c, hm);
+            session_listall(rf_ctx);
         }
-    }
-    else if ( mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 )
-    {
-        if (session_auth(c, hm))
+        break;
+
+    case evHTTP_DELETE:
+        if (session_auth(rf_ctx))
         {
             /* Delete a specific session. */
-            session_delete(c, hm);
+            session_delete(rf_ctx);
         }
+        break;
+
+    default:
+        rf_ctx->resp_code = 405;
     }
-    else
-        return -1;
 
     return 0;
 }

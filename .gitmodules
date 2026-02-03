@@ -10,6 +10,10 @@
 	path = DMTF/Redfish-Mockup-Server
 	url = https://github.com/DMTF/Redfish-Mockup-Server.git
 	branch = master
+[submodule "DMTF/Redfish-Tools"]
+        path = DMTF/Redfish-Tools
+        url = https://github.com/DMTF/Redfish-Tools.git
+        branch = master
 [submodule "redfishd/mongoose"]
 	path = redfishd/mongoose
 	url = https://github.com/cesanta/mongoose

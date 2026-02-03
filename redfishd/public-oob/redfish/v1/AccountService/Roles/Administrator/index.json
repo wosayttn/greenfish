@@ -1,0 +1,12 @@
+{
+  "@odata.type": "#Role.v1_3_0.Role",
+  "@odata.id": "/redfish/v1/AccountService/Roles/Administrator",
+  "Id": "Administrator",
+  "Name": "Administrator Role",
+  "IsPredefined": true,
+  "AssignedPrivileges": [
+    "Login",
+    "ConfigureManager",
+    "ConfigureUsers"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "@odata.type": "#AccountService.v1_8_0.AccountService",
+  "@odata.id": "/redfish/v1/AccountService",
+  "Id": "AccountService",
+  "Name": "Account Service",
+  "ServiceEnabled": true,
+
+  "MinPasswordLength": 8,
+  "MaxPasswordLength": 32,
+
+  "Accounts": {
+    "@odata.id": "/redfish/v1/AccountService/Accounts"
+  },
+  "Roles": {
+    "@odata.id": "/redfish/v1/AccountService/Roles"
+  }
+}

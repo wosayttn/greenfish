@@ -1,18 +1,19 @@
 #include "redfish_hook.h"
 
 // Get simulated CPU temperature
-float get_nuc980_cpu_temp(void) {
+float get_nuc980_cpu_temp(void)
+{
     return 42.5;
 }
 
 // Get simulated on-board device temperature
-float get_nuc980_board_temp(void) {
+float get_nuc980_board_temp(void)
+{
     return 35.2;
 }
 
 // Redfish Thermal Endpoint Handler
-int redfish_thermal_handler(struct mg_connection *c,
-                            struct mg_http_message *hm)
+int redfish_thermal_handler(redfish_hook_context_t *rf_ctx)
 {
     // Construct root JSON object
     json_t *root = json_object();
@@ -51,16 +52,11 @@ int redfish_thermal_handler(struct mg_connection *c,
 
     // 3. Output JSON string
     char *json_str = json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER);
+    json_decref(root);
 
     // 4. Response HTTP
-    mg_http_reply(c, 200,
-        "Content-Type: application/json\r\n"
-        "OData-Version: 4.0\r\n",
-        "%s", json_str);
-
-    // 5. free memory/resources
-    free(json_str);
-    json_decref(root);
+    rf_ctx->resp_code = 200;
+    rf_ctx->resp_body = json_str;
 
     return 0;
 }

@@ -1,0 +1,9 @@
+{
+  "@odata.type": "#ManagerAccount.v1_10_0.ManagerAccount",
+  "@odata.id": "/redfish/v1/AccountService/Accounts/1",
+  "Id": "1",
+  "Name": "Administrator",
+  "UserName": "nuvoton",
+  "Enabled": true,
+  "RoleId": "Administrator"
+}
